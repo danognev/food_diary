@@ -3,14 +3,14 @@ title: 'Приложение Android «Дневник питания»: запи
 type: 'feature'
 ticket: ''
 created: '2026-11-11'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'built'
+baseline_revision: '0c63fbe59c7c856d39b6ce5e9d390b575162d4d0'
 route: 'full'
 route_source: 'auto'
 risk: 'low'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context: []
 ---
@@ -55,15 +55,15 @@ Greenfield: репозиторий пуст (только `_bmad/`). Целев�
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `settings.gradle.kts`, `build.gradle.kts`, `app/build.gradle.kts`, gradle-wrapper — скелет Compose-проекта, запускаемый (пустой экран) -- стартовая точка сборки
-- [ ] `data/` — Room-сущности, DAO, репозиторий + юнит-тесты DAO (in-memory SQLite) -- основа всех экранов
-- [ ] `ui/theme`, `MainActivity` — тема Material 3, NavHost с тремя маршрутами -- каркас навигации
-- [ ] `ui/components/HungerScale` + `ui/DayScreen` — слайдер/значки 1–9, таймлайн дня, стрелки «‹ ›» по датам, FAB -- главный экран
-- [ ] `ui/EditorScreen` — блоки в порядке ТЗ: пикер времени → голод до → чипы эмоций (пресеты: стресс, усталость, радость, скука, злость, грусть, тревога + своя) → заметки → список съедённого (строки «название + количество», добавление/удаление) → сытость после → сохранить
-- [ ] `ui/CalendarScreen` — сетка месяца с метками дней, имеющих записи; тап по дню открывает таймлайн этой даты
-- [ ] `ui/DayScreen` — тап по записи открывает её в редакторе (пре-филл); удаление по подтверждению
-- [ ] `export/PdfExporter.kt` + диалог выбора диапазона (дата «с»/«по») — рендер: шапка с диапазоном, блок на каждый день (заголовки дат, время, шкалы как 9 значков, эмоции, заметки с переносом, продукты «название — количество»), пагинация с нумерацией; доставка: диалог «Сохранить в файл» (SAF, ACTION_CREATE_DOCUMENT) / «Поделиться» (share sheet)
-- [ ] Финальная сборка и прогон всех тестов
+- [x] `settings.gradle.kts`, `build.gradle.kts`, `app/build.gradle.kts`, gradle-wrapper — скелет Compose-проекта, запускаемый (пустой экран) -- стартовая точка сборки
+- [x] `data/` — Room-сущности, DAO, репозиторий + юнит-тесты DAO (in-memory SQLite) -- основа всех экранов
+- [x] `ui/theme`, `MainActivity` — тема Material 3, NavHost с тремя маршрутами -- каркас навигации
+- [x] `ui/components/HungerScale` + `ui/DayScreen` — слайдер/значки 1–9, таймлайн дня, стрелки «‹ ›» по датам, FAB -- главный экран
+- [x] `ui/EditorScreen` — блоки в порядке ТЗ: пикер времени → голод до → чипы эмоций (пресеты: стресс, усталость, радость, скука, злость, грусть, тревога + своя) → заметки → список съедённого (строки «название + количество», добавление/удаление) → сытость после → сохранить
+- [x] `ui/CalendarScreen` — сетка месяца с метками дней, имеющих записи; тап по дню открывает таймлайн этой даты
+- [x] `ui/DayScreen` — тап по записи открывает её в редакторе (пре-филл); удаление по подтверждению
+- [x] `export/PdfExporter.kt` + диалог выбора диапазона (дата «с»/«по») — рендер: шапка с диапазоном, блок на каждый день (заголовки дат, время, шкалы как 9 значков, эмоции, заметки с переносом, продукты «название — количество»), пагинация с нумерацией; доставка: диалог «Сохранить в файл» (SAF, ACTION_CREATE_DOCUMENT) / «Поделиться» (share sheet)
+- [x] Финальная сборка и прогон всех тестов
 
 **Acceptance Criteria:**
 - Given первый запуск, when открыт главный экран, then виден таймлайн сегодняшнего дня и вход в календарь
@@ -72,11 +72,27 @@ Greenfield: репозиторий пуст (только `_bmad/`). Целев�
 - Given диапазон дат с записями, when экспорт в PDF, then документ содержит блок каждого дня с полной структурой записи, читается корректно, кириллица отображается, и доступны варианты «Сохранить в файл» и «Поделиться»
 - Given запись, when открыть её из таймлайна и удалить с подтверждением, then она исчезает из таймлайна и снимается метка в календаре
 
-## Implementation Notes
+**Выполнено (2026-11-11):**
+- Полностью реализовано: data (Room, DAO, Repository), UI (Day/Editor/Calendar, компоненты HungerScale/EmotionChips/FoodItemsField, Material 3), экспорт PdfExporter (чистая функция: prepare → render), доставка через SAF (ACTION_CREATE_DOCUMENT) и share sheet (FileProvider).
+- Проверено: `./gradlew :app:assembleDebug` → BUILD SUCCESSFUL (app-debug.apk); `./gradlew :app:testDebugUnitTest` → 13 тестов, 0 падений (7 интеграционных DAO/Repository на in-memory SQLite + 6 планировщика PDF).
+- Оставлено под ручной проверку на устройстве: визуальная верстка PDF (кириллица, переносы, пагинация), поведение SAF-chooser и share sheet — Robolectric (legacy graphics) не рендерит реальные байты PDF, см. Change Log.
+
 
 ## Plan Change Log
+- KSP → KAPT (Room 2.6.1 + KSP2.0.21 крашился: NPE `relationCannotFindParentEntityField`; массивные члены `@Relation(parentColumnId=...)` терялись при генерации stub'ов — решено скалярными `parentColumn`/`entityColumn` + KAPT). KAPT принудительно работает в language version 1.9.
+- KAPT для test-целей отключён (кнопки `kapt*UnitTest` enabled=false) — без процессоров там он ломал stub'ы на JUnit-аннотациях.
+- Байтовые тесты PDF на JVM исключены: Robolectric (legacy graphics) не поддерживает реальный рендер `android.graphics.pdf.PdfDocument` (даже свежий документ падает в `startPage` с "document is closed!"). Юнит-покрытие сделано на чистом планировщике `PdfExporter.prepare`; финальная проверка байтов PDF — ручная, на устройстве.
+- Машинная среда: Android SDK (platform-34, build-tools 34), JDK 21 (Temurin, org.gradle.java.home), gradle wrapper 8.11.1 установлены в ~/Tools.
+- Добавлен покрывающий тест матрицы EMPTY_DAY: Compose UI-тест `DayScreenEmptyDayTest` (Robolectric, `@GraphicsMode(NATIVE)`, `createAndroidComposeRule<ComponentActivity>`): на пустом дне подсказка «За этот день записей пока нет» присутствует и размещена в окне, FAB «Добавить запись» единственный и активен. Новые зависимости: `ui-test-junit4`, `ui-test-manifest` (debug); `testOptions.unitTests.isIncludeAndroidResources = true`. Примечание: `assertIsDisplayed()` давал ложный провал на Robolectric при корректных bounds (44,238–276,257 в окне 320×470) — заменено на существование узла + непустые bounds внутри корня; окончательная «видимость» остаётся под ручным контролем. Итог: `./gradlew :app:testDebugUnitTest` → 14 тестов, 0 падений; `./gradlew :app:assembleDebug` → BUILD SUCCESSFUL.
+
 
 ## Review Triage Log
+
+- `gradle.properties` — захардкожен путь машины `org.gradle.java.home=/home/ognev/Tools/jdk21` (подтверждено в дифе). Вердикт: **medium** — любой другой чек-аут/CI падает до старта сборки, верификационные команды плана неразрешимы вне этой машины. Маршрут: **patch** (удалить строку).
+- `Repository.saveEntry` — записи и `food_items` мутируются тремя независимыми автосоммитируемыми операторами без транзакции (для сравнения, чтения помечены `@Transaction`). Вердикт: **medium** — прерывание в серии оставляет запись с чужими/недописанными продуктами (нарушение AC «содержит все 6 полей»). Маршрут: **patch** (`@Transactional` на мутаторы).
+- Незащищенные корутины `EditorViewModel.save()` / `DayViewModel.confirmDelete()` — падение при ошибке DB, `_saving` висит. Вердикт: **medium** (код проверен, try/catch действительно отсутствуют) — **отклонено out-of-scope**: замороженная матрица назначает SAVE_ENTRY «Не ожидается» на обработку ошибок, delete аналогично не требует crash-safe обработки; намерение исключает эту находку.
+- `addCustomEmotion` не смотрит пресеты: «Стресс» попадает рядом с пресетом «стресс» (повторяющийся чип, хранение «стресс, Стресс»). Вердикт: **medium** — нарушение заявленного case-insensitive-гаранта Design Notes, воспроизводимо через UI. Маршрут: **patch**.
+- `PdfExporter`: строка «Эмоции: …» и буллеты «• продукт — количество» рисуются единоразовым неразмеченным `drawText` и клиппуются за правый край (потеря данных в PDF). Вердикт: **medium** — подтверждено геометрически (usable ≈ 511 pt), нарушает AC полноты структуры документа. Маршрут: **patch** (обмотка как у заметок).
 
 ## Design Notes
 
