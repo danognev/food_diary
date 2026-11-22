@@ -94,4 +94,11 @@ keyPassword=…
 
 ## Лицензия
 
-Файла LICENSE в репозитории нет. Личный проект публикуется как есть — чтобы показать, как он устроен.
+Код приложения — под MIT (файл `LICENSE`).
+
+Исключение: шрифты `app/src/main/res/font/`. Unbounded и Golos Text распространяются под SIL Open Font
+License 1.1 (права — у их правообладателей), условия — в их репозиториях: [Unbounded](https://github.com/JuNeVaBem/Unbounded),
+[Golos Text](https://github.com/grafontsmuke/golos-text).
+
+Иконка приложения (исходник `branding/src/ic_logo.svg`, растровые ресурсы в `app/src/main/res/`)
+также под MIT. Скриншоты отображают интерфейс приложения и следуют той же лицензии.

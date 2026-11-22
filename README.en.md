@@ -94,4 +94,11 @@ Unit tests (Robolectric):
 
 ## License
 
-There is no LICENSE file. A personal project, published as-is to show how it works.
+The app source is under the MIT license (see `LICENSE`).
+
+One exception: the fonts in `app/src/main/res/font/`. Unbounded and Golos Text are distributed under
+the SIL Open Font License 1.1 (rights belong to their respective holders); see their repositories:
+[Unbounded](https://github.com/JuNeVaBem/Unbounded), [Golos Text](https://github.com/grafontsmuke/golos-text).
+
+The app icon (source `branding/src/ic_logo.svg`, raster assets in `app/src/main/res/`) is under the same
+MIT license. Screenshots show the app's interface and follow the same license.
