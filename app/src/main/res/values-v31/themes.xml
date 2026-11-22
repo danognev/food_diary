@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.FoodDiary" parent="android:Theme.Material.Light.NoActionBar">
+        <!-- Светлый фон окна до onCreate() (MainActivity перекрашивает его
+             в фон выбранной темы, см. windowBackgroundArgb). -->
+        <item name="android:windowBackground">#EDF2F6</item>
+        <!-- Android 12+ рисует своё splash-окно ещё до onCreate(), и по
+             умолчанию оно светлое — перед тёмной темой это белая вспышка.
+             Фон splash в статичной теме задать выбранной палитрой нельзя
+             (тема резолвится до чтения настроек), поэтому здесь согласованный
+             базовый фон: светлая/тёмная база мира «альманах». Дальше окно
+             приложения уже красится выбранной темой. -->
+        <item name="android:windowSplashScreenBackground">#EDF2F6</item>
+    </style>
+</resources>

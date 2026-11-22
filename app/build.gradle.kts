@@ -1,8 +1,17 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.kapt")
+}
+
+// Секреты подписи релиза лежат в keystore.properties (не в git).
+// Если файла нет, релиз собирается без подписи.
+val keystoreProperties = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
 }
 
 android {
@@ -15,11 +24,25 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (keystoreProperties.isNotEmpty()) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig =
+                signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {
@@ -42,6 +65,18 @@ android {
     }
 }
 
+// Артефакт релиза кладётся в release/ с версией в имени: release/FoodDiary-v1.0.apk
+tasks.register<Copy>("copyReleaseApk") {
+    group = "build"
+    description = "Копирует релизный APK в release/ с номером версии"
+    from(layout.buildDirectory.file("outputs/apk/release/app-release.apk")) {
+        rename { "FoodDiary-v${android.defaultConfig.versionName}.apk" }
+    }
+    into(rootProject.layout.projectDirectory.dir("release"))
+}
+
+tasks.matching { it.name == "assembleRelease" }.configureEach { finalizedBy("copyReleaseApk") }
+
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.core:core-ktx:1.13.1")
@@ -57,6 +92,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
+    // SQLite-обёртка (SupportSQLiteDatabase) нужна для ручной миграции 1→2.
+    implementation("androidx.sqlite:sqlite-ktx:2.4.0")
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
     kapt("androidx.room:room-compiler:2.6.1")
 
     testImplementation("junit:junit:4.13.2")
@@ -67,6 +105,15 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("androidx.navigation:navigation-testing:2.8.4")
+
+    androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core-ktx:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit-ktx:1.2.1")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
 }
 
 // KAPT нужен только для Room (основной исходник) — тестовые цели освобождаем от него.

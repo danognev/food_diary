@@ -10,7 +10,7 @@ import java.time.LocalDate
 /**
  * Приём пищи. [dateEpochDay] — день года как [LocalDate.toEpochDay];
  * [timeSeconds] — секунды от полуночи (локальное время устройства).
- * [hungerBefore]/[satietyAfter] — шкала строго 1..9.
+ * [hungerBefore]/[satietyAfter] — шкала строго 1..10.
  * [emotions] — список выбранных эмоций, разделитель «,».
  */
 @Entity(tableName = "meal_entries", indices = [Index("dateEpochDay")])
@@ -37,13 +37,40 @@ data class FoodItem(
 /** Пользовательская эмоция (помимо набора пресетов). Уникальность — по label без учёта регистра. */
 // Уникальность без учёта регистра проверяется в репозитории (countByLower);
 // индекс на само поле оставлен для лёгкости поиска.
+/**
+ * Пользовательская эмоция (помимо набора пресетов). Уникальность — по label без учёта регистра.
+ *
+ * [emoji] — символ рядом с названием эмоции; пустая строка — символ берётся из
+ * набора (как у пресетов).
+ * [colorArgb] — 0L означает «цвет по теме» (детерминированный из EmotionPalette), иначе
+ * это ARGB, который всегда используется вместо темы.
+ * [sortOrder] — положение карточки в списке своих эмоций; порядок пользовательский.
+ */
+// Уникальность без учёта регистра проверяется в репозитории (countByLower);
+// индекс на само поле оставлен для лёгкости поиска.
 @Entity(tableName = "custom_emotions", indices = [Index("label")])
 data class CustomEmotion(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val label: String,
+    val emoji: String = "",
+    val colorArgb: Long = 0L,
+    val sortOrder: Int = 0,
 )
 
-/** Запись вместе со списком съеденного (для чтения). */
+
+/** Фото заметки. [fileName] — имя файла в приватной папке записи (см. PhotoStore). */
+@Entity(
+    tableName = "entry_photos",
+    indices = [Index("entryId")],
+)
+data class EntryPhoto(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val entryId: Long,
+    val sortOrder: Int,
+    val fileName: String,
+)
+
+/** Запись вместе со списком съеденного и фото заметки (для чтения). */
 data class EntryWithFoods(
     @Embedded val entry: MealEntry,
     @Relation(
@@ -51,4 +78,9 @@ data class EntryWithFoods(
         entityColumn = "entryId",
     )
     val foods: List<FoodItem>,
+    @Relation(
+        parentColumn = "id",
+        entityColumn = "entryId",
+    )
+    val photos: List<EntryPhoto> = emptyList(),
 )

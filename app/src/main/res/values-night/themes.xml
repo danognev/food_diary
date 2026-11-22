@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.FoodDiary" parent="android:Theme.Material.NoActionBar">
+        <!-- Тёмный фон по умолчанию: окно до onCreate(), дальше MainActivity
+             перекрашивает его в фон выбранной темы (см. windowBackgroundArgb). -->
+        <item name="android:windowBackground">#101A28</item>
+    </style>
+</resources>

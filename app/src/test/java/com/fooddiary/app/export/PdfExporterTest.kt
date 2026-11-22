@@ -1,5 +1,6 @@
 package com.fooddiary.app.export
 
+import com.fooddiary.app.data.EMOTION_LABELS
 import com.fooddiary.app.data.EntryWithFoods
 import com.fooddiary.app.data.FoodItem
 import com.fooddiary.app.data.MealEntry
@@ -13,7 +14,7 @@ class PdfExporterTest {
 
     private fun entry(
         id: Long, day: Int, time: Int = 9 * 3600, hunger: Int = 5, satiety: Int = 5,
-        emotions: String = "Стресс, Радость", note: String = "Перекус.",
+        emotions: String = "Тревога, Радость", note: String = "Перекус.",
         foods: List<FoodItem> = listOf(
             FoodItem(entryId = id, sortOrder = 0, name = "Яблоко", quantity = "200 г"),
             FoodItem(entryId = id, sortOrder = 1, name = "Чай", quantity = ""),
@@ -47,18 +48,34 @@ class PdfExporterTest {
     }
 
     @Test
-    fun `scales are coerced into 1-9`() {
-        val b = PdfExporter.prepare(listOf(entry(1, baseDay, hunger = 0, satiety = 10))).first()
+    fun `scales are coerced into 1-10`() {
+        val b = PdfExporter.prepare(listOf(entry(1, baseDay, hunger = 0, satiety = 11))).first()
         assertEquals(1, b.entries.first().hunger)
-        assertEquals(9, b.entries.first().satiety)
+        assertEquals(10, b.entries.first().satiety)
     }
 
     @Test
-    fun `emotions trimmed and empties dropped`() {
-        val b = PdfExporter.prepare(listOf(entry(1, baseDay, emotions = " Стресс ,, Радость, "))).first()
-        assertEquals(listOf("Стресс", "Радость"), b.entries.first().emotions)
+    fun `emotions trimmed, empties and off-set names dropped`() {
+        // «Стресс» и «эйфория» — вне закрытого набора (снят с набора / старая своя):
+        // в документ попадают только названия набора, как они записаны.
+        val b = PdfExporter.prepare(
+            listOf(entry(1, baseDay, emotions = " Стресс ,, Радость, эйфория, ")),
+        ).first()
+        assertEquals(listOf("Радость"), b.entries.first().emotions)
         val none = PdfExporter.prepare(listOf(entry(2, baseDay, emotions = ", ,")))
         assertEquals(emptyList<String>(), none.first().entries.first().emotions)
+    }
+
+    @Test
+    fun `emotions captioned with their emoji`() {
+        // Эмодзи перед названием — как в интерфейсе; в строке остаётся и слово.
+        val b = PdfExporter.prepare(listOf(entry(1, baseDay, emotions = "Радость, Тревога"))).first()
+        assertEquals(listOf("Радость", "Тревога"), b.entries.first().emotions)
+        val caption = com.fooddiary.app.ui.theme.EmotionPalette.captionFor("Радость")
+        assertEquals("😊 Радость", caption)
+        assertEquals("😊 Радость, 😰 Тревога", b.entries.first().emotions.joinToString(", ") {
+            com.fooddiary.app.ui.theme.EmotionPalette.captionFor(it)
+        })
     }
 
     @Test

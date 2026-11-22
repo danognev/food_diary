@@ -12,6 +12,11 @@ private val DAY_FULL = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", RU)
 private val MONTH_YEAR = DateTimeFormatter.ofPattern("LLLL yyyy", RU)
 private val SHORT_DATE = DateTimeFormatter.ofPattern("d MMM", RU)
 private val DIGITS_DATE = DateTimeFormatter.ofPattern("d.M.yy", RU)
+private val DAY_NO_YEAR = DateTimeFormatter.ofPattern("d MMMM", RU)
+private val WEEKDAY = DateTimeFormatter.ofPattern("EEEE", RU)
+private val YEAR = DateTimeFormatter.ofPattern("yyyy", RU)
+private val MONTH_GENITIVE = DateTimeFormatter.ofPattern("MMMM", RU)
+private val MONTH_NOMINATIVE = DateTimeFormatter.ofPattern("LLLL", RU)
 
 val DEVICE_ZONE: ZoneId get() = ZoneId.systemDefault()
 
@@ -22,6 +27,15 @@ fun todayEpochDay(): Int = LocalDate.now(DEVICE_ZONE).toEpochDay().toInt()
 /** «Четверг, 11 ноября 2026» (первая буква заглавная). */
 fun formatDayFull(epochDay: Int): String =
     capitalizeRu(epochDayToLocalDate(epochDay).let(DAY_FULL::format))
+
+/** «12 ноября» (для рукописной даты на странице). */
+fun formatDayNoYear(epochDay: Int): String = epochDayToLocalDate(epochDay).let(DAY_NO_YEAR::format)
+
+/** «четверг» (строчная буква). */
+fun weekdayLower(epochDay: Int): String = epochDayToLocalDate(epochDay).let(WEEKDAY::format)
+
+/** «2026». */
+fun yearOf(epochDay: Int): String = epochDayToLocalDate(epochDay).let(YEAR::format)
 
 /** «ноябрь 2026». */
 fun formatMonthYear(localDate: LocalDate): String = MONTH_YEAR.format(localDate)
@@ -48,6 +62,15 @@ fun timeAtMinutes(hour: Int, minute: Int): Int = hour * 3600 + minute * 60
 
 fun capitalizeRu(s: String): String =
     if (s.isEmpty()) s else s.substring(0, 1).uppercase(RU) + s.substring(1)
+
+/** «12» — число месяца. */
+fun dayOfMonth(epochDay: Int): Int = epochDayToLocalDate(epochDay).dayOfMonth
+
+/** «ноября» — месяц в родительном падеже. */
+fun monthNameGenitive(epochDay: Int): String = epochDayToLocalDate(epochDay).let(MONTH_GENITIVE::format)
+
+/** «ноябрь» — месяц в именительном падеже. */
+fun monthNameNominative(epochDay: Int): String = epochDayToLocalDate(epochDay).let(MONTH_NOMINATIVE::format)
 
 /** Первый день месяца для произвольной точки внутри него. */
 fun monthStartEpochDay(anyDateEpochDay: Int): Int {

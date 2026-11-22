@@ -1,3 +1,4 @@
+# Сборка
 *.iml
 .gradle
 .kotlin
@@ -10,5 +11,30 @@ captures
 .externalNativeBuild
 .cxx
 local.properties
+*.apk
+# Релизный каталог: в git ченжлог и хэши; сам APK — нет
+release/*
+!release/CHANGELOG.md
+!release/SHA256SUMS.txt
+
+# Локальные секреты подписи релиза
 keystore.jks
 *.jks
+keystore.properties
+
+# Рабочие каталоги ИИ-агентов (скиллы, их конфиги и артефакты)
+_bmad
+_bmad-output
+.impeccable
+.cortexkit
+.opencode
+.claude
+.codebase-memory
+graphify-out
+AGENTS.md
+CLAUDE.md
+PRODUCT.md
+
+# Артефакты дизайн-агента: в git не лежит ни сам каталог, ни его вывод
+__pycache__/
+branding/

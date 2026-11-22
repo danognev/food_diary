@@ -45,7 +45,7 @@ class DayScreenEmptyDayTest {
 
         // Подсказка пусто-состояния присутствует и размещена в видимой области окна
         val hintBounds = compose
-            .onNodeWithText("За этот день записей пока нет")
+            .onNodeWithText("В этот день записей нет")
             .fetchSemanticsNode().boundsInWindow
         assertFalse("hint bounds empty", hintBounds.isEmpty)
         assertTrue(
@@ -53,7 +53,7 @@ class DayScreenEmptyDayTest {
             rootBounds.contains(Offset(hintBounds.left + 1f, hintBounds.top + 1f)),
         )
         val tipBounds = compose
-            .onNodeWithText("Нажмите круглую кнопку внизу, чтобы добавить первую запись.")
+            .onNodeWithText("Нажмите «+», чтобы записать первый приём пищи.")
             .fetchSemanticsNode().boundsInWindow
         assertFalse("tip bounds empty", tipBounds.isEmpty)
 

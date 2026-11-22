@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.FoodDiary" parent="android:Theme.Material.NoActionBar">
+        <!-- Тёмный фон окна до onCreate() (см. values-v31). -->
+        <item name="android:windowBackground">#101A28</item>
+        <!-- Splash Android 12+ в ночном системном режиме — ночное небо,
+             а не белый экран. -->
+        <item name="android:windowSplashScreenBackground">#101A28</item>
+    </style>
+</resources>

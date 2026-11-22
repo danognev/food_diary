@@ -22,9 +22,14 @@ class DaoRepositoryTest {
 
     private lateinit var db: AppDb
     private lateinit var repo: Repository
+    private lateinit var photos: InMemoryPhotoStore
 
     private val sampleDay = LocalDate.of(2026, 11, 11).toEpochDay().toInt()
     private val otherDay = LocalDate.of(2026, 11, 12).toEpochDay().toInt()
+
+    // Содержимое снимков в тесте произвольное: хранилище его не разбирает.
+    private val byte1 = byteArrayOf(1, 2, 3)
+    private val byte2 = byteArrayOf(9, 8, 7, 6)
 
     @Before
     fun setUp() {
@@ -32,7 +37,10 @@ class DaoRepositoryTest {
         db = Room.inMemoryDatabaseBuilder(context, AppDb::class.java)
             .allowMainThreadQueries()
             .build()
-        repo = Repository(db)
+        // Хранилище снимков — память: Robolectric разводит запись и чтение
+        // файлов по разным FS, и проверка диска получилась бы проверкой Robolectric.
+        photos = InMemoryPhotoStore()
+        repo = Repository(db, photos)
     }
 
     @After
@@ -46,7 +54,7 @@ class DaoRepositoryTest {
         timeSeconds = time,
         hungerBefore = 7,
         satietyAfter = 3,
-        emotions = listOf("Стресс", "Радость"),
+        emotions = listOf("Тревога", "Радость"),
         note = "Шёл по улице и голодный",
         foods = listOf(
             FoodDraft("Яблоко", "200 г"),
@@ -65,7 +73,7 @@ class DaoRepositoryTest {
         assertEquals(id, e.entry.id)
         assertEquals(7, e.entry.hungerBefore)
         assertEquals(3, e.entry.satietyAfter)
-        assertEquals("Стресс, Радость", e.entry.emotions)
+        assertEquals("Тревога, Радость", e.entry.emotions)
         assertEquals(2, e.foods.size)
         assertEquals("Яблоко", e.foods[0].name)
         assertEquals("200 г", e.foods[0].quantity)
@@ -87,11 +95,11 @@ class DaoRepositoryTest {
     }
 
     @Test
-    fun `scale values are coerced into 1-9 on save`() = runBlocking {
-        repo.saveEntry(baseEntry().copy(hungerBefore = 0, satietyAfter = 10))
+    fun `scale values are coerced into 1-10 on save`() = runBlocking {
+        repo.saveEntry(baseEntry().copy(hungerBefore = 0, satietyAfter = 11))
         val e = repo.entriesOn(sampleDay).first().first()
         assertEquals(1, e.entry.hungerBefore)
-        assertEquals(9, e.entry.satietyAfter)
+        assertEquals(10, e.entry.satietyAfter)
     }
 
     @Test
@@ -140,18 +148,83 @@ class DaoRepositoryTest {
     }
 
     @Test
-    fun `custom emotions — case-insensitive duplicate ignored, order preserved`() = runBlocking {
-        val r1 = repo.addCustomEmotion("Обида")
-        assertTrue(r1 is AddCustomEmotionResult.Added)
-
-        val r2 = repo.addCustomEmotion("  обида ")
-        assertTrue(r2 is AddCustomEmotionResult.Duplicate)
-
-        val r3 = repo.addCustomEmotion("")
-        assertTrue(r3 is AddCustomEmotionResult.Blank)
-
-        repo.addCustomEmotion("Восхищение")
-        val labels = repo.customEmotionLabels().first()
-        assertEquals(listOf("Обида", "Восхищение"), labels)
+    fun `эмоции вне закрытого набора уходят при сохранении`() = runBlocking {
+        val id = repo.saveEntry(baseEntry().copy(emotions = listOf("Стресс", " тревога ", "уверенность")))
+        // «Стресс» в закрытом набора нет — он уходит; остальное остаётся как введено.
+        assertEquals("тревога, уверенность", repo.entryWithFoods(id)!!.entry.emotions)
     }
+
+    // ---------- фото заметки ----------
+
+    @Test
+    fun `save stores photos in order and files are readable`() = runBlocking {
+        val id = repo.saveEntry(baseEntry().copy(photos = listOf(PhotoDraft(bytes = byte1), PhotoDraft(bytes = byte2))))
+
+        val e = repo.entryWithFoods(id)!!
+        assertEquals(2, e.photos.size)
+        assertEquals(0, e.photos[0].sortOrder)
+        assertEquals(1, e.photos[1].sortOrder)
+        // Порядок сохранён, а содержимое каждого снимка дошло до хранилища целым.
+        assertEquals(
+            listOf(byte1.toList(), byte2.toList()),
+            e.photos.map { repo.photoFile(id, it.fileName)?.readBytes()?.toList() },
+        )
+    }
+
+    @Test
+    fun `update keeps existing photo and drops removed one`() = runBlocking {
+        val id = repo.saveEntry(baseEntry().copy(photos = listOf(PhotoDraft(bytes = byte1), PhotoDraft(bytes = byte2))))
+        val first = repo.entryWithFoods(id)!!.photos[0].fileName
+
+        // Черновик вернулся с одним старым снимком: второй убран пользователем.
+        repo.saveEntry(baseEntry().copy(id = id, photos = listOf(PhotoDraft(existingId = first))))
+
+        val e = repo.entryWithFoods(id)!!
+        assertEquals(1, e.photos.size)
+        assertTrue(repo.photoFile(id, e.photos[0].fileName) != null)
+        // Копия сохранённого фото и удалённый снимок не должны остаться сиротами.
+        assertEquals(1, photoFilesOf(id))
+    }
+
+    @Test
+    fun `delete entry removes its photo files`() = runBlocking {
+        val id = repo.saveEntry(baseEntry().copy(photos = listOf(PhotoDraft(bytes = byte1))))
+        assertEquals(1, photoFilesOf(id))
+
+        repo.deleteEntry(id)
+
+        assertEquals(0, photoFilesOf(id))
+    }
+
+    @Test
+    fun `photo drafts without bytes or id are skipped`() = runBlocking {
+        val id = repo.saveEntry(
+            baseEntry().copy(photos = listOf(PhotoDraft(), PhotoDraft(bytes = byte1))),
+        )
+        assertEquals(1, repo.entryWithFoods(id)!!.photos.size)
+    }
+
+    /**
+     * Фото не может остаться без содержимого. Ровно этот случай словили на
+     * устройстве: пикер отдал URI, байты не прочитались, кэш черновика был пуст —
+     * и запись ушла в БД со строкой фото, которой нечем показать.
+     */
+    @Test
+    fun `photo draft without readable bytes does not create a dangling row`() = runBlocking {
+        val id = repo.saveEntry(
+            baseEntry().copy(
+                photos = listOf(
+                    PhotoDraft(existingId = "нет-такого-файла"),
+                    PhotoDraft(bytes = byte1),
+                ),
+            ),
+        )
+
+        val e = repo.entryWithFoods(id)!!
+        assertEquals(1, e.photos.size)
+        assertTrue(repo.photoFile(id, e.photos[0].fileName) != null)
+    }
+
+    /** Сколько снимков осталось у записи в хранилище. */
+    private fun photoFilesOf(entryId: Long): Int = photos.countOf(entryId)
 }
