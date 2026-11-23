@@ -1,15 +1,18 @@
-e4780dceee1232ce29ac768b53c30fa463ae7cd33230c39c9dc5b200493cdba1  FoodDiary-v1.0.apk
+35b300301210aadeffa788c0e58797f9ba17a44126409bcce5b0b5aa581a0ad6  FoodDiary-v1.0.1.apk
+a5059c9b76de663ff820c9c07e44f4fdb4c6366697ba09221c1bf1cf155abb2c  FoodDiary-v1.0.apk
 
 # Проверка: (sha256sum -c требует, чтобы хэш и имя файла были одной строкой)
 #   cd release && sha256sum -c SHA256SUMS.txt
 #
 # Установка:
-#   adb install -r FoodDiary-v1.0.apk
+#   adb install -r FoodDiary-v1.0.1.apk
 #
-# Подпись APK (apksigner verify --print-certs FoodDiary-v1.0.apk):
+# Подпись APK (apksigner verify --print-certs FoodDiary-v1.0.1.apk):
 #   Signer #1 certificate DN: CN=Food Diary, OU=Personal, O=Ognev, L=Moscow, ST=Moscow, C=RU
 #   Signer #1 certificate SHA-256 digest: 6b7248deb4995e823fefdbd32b1014c663c0c2e29402bc519170f10e66031f02
+#   Ключ тот же, что и в 1.0, — 1.0.1 ставится поверх, без удаления.
 #
 # Сборка: ./gradlew assembleRelease -> app/build/outputs/apk/release/app-release.apk,
 # задача copyReleaseApk кладёт копию сюда, в release/, с версией в имени.
-# v1.0 / versionCode 1, Android 8.0+ (minSdk 26, targetSdk 34), 2026-11-22.
+# Текущий выпуск: v1.0.1 / versionCode 2, Android 8.0+ (minSdk 26, targetSdk 34), 2026-11-23.
+# Предыдущий: v1.0 / versionCode 1, 2026-11-22.

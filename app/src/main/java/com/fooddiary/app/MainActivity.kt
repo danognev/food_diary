@@ -90,7 +90,9 @@ fun FoodDiaryRoot() {
 
     NavHost(
         navController = nav,
-        startDestination = Routes.day(start),
+        // «Сегодня» без даты в маршруте: дату запуска сюда не пишем, иначе после
+        // полуночи экран возвращал бы вчерашний день.
+        startDestination = Routes.DAY_TODAY,
         enterTransition = { fadeIn(tween(ms(260))) },
         exitTransition = { fadeOut(tween(ms(180))) },
         popEnterTransition = { fadeIn(tween(ms(220))) },
@@ -99,7 +101,8 @@ fun FoodDiaryRoot() {
         composable(
             route = Routes.DAY,
             arguments = listOf(
-                navArgument("day") { type = androidx.navigation.NavType.IntType; defaultValue = start },
+                // -1 = «сегодня», день знает ViewModel; явная дата приезжает только с календаря.
+                navArgument("day") { type = androidx.navigation.NavType.IntType; defaultValue = -1 },
             ),
         ) {
             DayScreen(dayArg = it.arguments!!.getInt("day"), nav)

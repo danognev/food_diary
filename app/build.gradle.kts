@@ -22,8 +22,8 @@ android {
         applicationId = "com.fooddiary.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -65,7 +65,7 @@ android {
     }
 }
 
-// Артефакт релиза кладётся в release/ с версией в имени: release/FoodDiary-v1.0.apk
+// Артефакт релиза кладётся в release/ с версией в имени: release/FoodDiary-v1.0.1.apk
 tasks.register<Copy>("copyReleaseApk") {
     group = "build"
     description = "Копирует релизный APK в release/ с номером версии"
@@ -76,6 +76,15 @@ tasks.register<Copy>("copyReleaseApk") {
 }
 
 tasks.matching { it.name == "assembleRelease" }.configureEach { finalizedBy("copyReleaseApk") }
+
+// Юнит-тесты гоняем в debug-варианте. Compose UI-тесту нужна активность
+// androidx.activity.ComponentActivity: её объявляет `ui-test-manifest`, а он подключён как
+// debugImplementation. Robolectric берёт android_merged_manifest из test_config.properties,
+// то есть манифест варианта приложения, — в release этой активности нет, и
+// `createAndroidComposeRule` там не стартует («Unable to resolve activity»). Тесты общие для
+// обоих вариантов, так что второй прогон ровно то же самое; релизный тракт проверяют
+// androidTest-тесты на устройстве.
+tasks.matching { it.name == "testReleaseUnitTest" }.configureEach { enabled = false }
 
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))

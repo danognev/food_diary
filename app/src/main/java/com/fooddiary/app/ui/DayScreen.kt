@@ -66,6 +66,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -83,7 +84,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import com.fooddiary.app.data.EntryWithFoods
 import com.fooddiary.app.data.Repository
@@ -110,6 +114,9 @@ import kotlinx.coroutines.withContext
 /** Маршруты навигации приложения. */
 object Routes {
     const val DAY = "day?day={day}"
+
+    /** Стартовый «сегодня»: без даты в маршруте, иначе она замёрзнет на день запуска. */
+    const val DAY_TODAY = "day"
     const val EDITOR = "editor?entryId={entryId}&day={day}"
     const val CALENDAR = "calendar?anchor={anchor}"
     const val SETTINGS = "settings"
@@ -125,6 +132,12 @@ class DayViewModel(private val repository: Repository) : ViewModel() {
     private val _selectedDay = MutableStateFlow(todayEpochDay())
     val selectedDay: StateFlow<Int> = _selectedDay.asStateFlow()
 
+    /** День выбран как «сегодня»: при возврате нужно догнать сменившиеся сутки. */
+    private var wasToday = true
+
+    /** Дню из маршрута применяется один раз на запись стека. */
+    private var routeApplied = false
+
     val entries: StateFlow<List<EntryWithFoods>> = _selectedDay
         .flatMapLatest { repository.entriesOn(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
@@ -139,8 +152,26 @@ class DayViewModel(private val repository: Repository) : ViewModel() {
     private val _pendingDelete = MutableStateFlow<Long?>(null)
     val pendingDelete: StateFlow<Long?> = _pendingDelete.asStateFlow()
 
-    fun selectDay(epochDay: Int) {
+    fun selectDay(epochDay: Int, nowEpochDay: Int = todayEpochDay()) {
         if (_selectedDay.value != epochDay) _selectedDay.value = epochDay
+        wasToday = epochDay == nowEpochDay
+    }
+
+    /** Дню из маршрута (заход с календаря). Повторные возвраты не должны затирать выбор пользователя. */
+    fun applyRouteDay(epochDay: Int) {
+        if (routeApplied) return
+        routeApplied = true
+        selectDay(epochDay)
+    }
+
+    /**
+     * При возврате на экран: смотрели «сегодня», а сутки сменились — идём за новым
+     * сегодня. Старый «сегодня» вчера — именно он и выглядел багом «день съехал на
+     * вчерашний». Кто листал прошлые дни — остаётся там, где его оставили.
+     * [nowEpochDay] — «сегодня» на момент проверки, параметр для теста.
+     */
+    fun refreshToday(nowEpochDay: Int = todayEpochDay()) {
+        if (wasToday && _selectedDay.value != nowEpochDay) selectDay(nowEpochDay, nowEpochDay)
     }
 
     fun requestDelete(entryId: Long) {
@@ -245,8 +276,23 @@ fun DayScreen(dayArg: Int, nav: androidx.navigation.NavHostController) {
         ActivityResultContracts.StartActivityForResult(),
     ) { pendingExportFile = null }
 
-    // При заходе с календаря фиксируем нужную дату.
-    LaunchedEffect(dayArg) { viewModel.selectDay(dayArg) }
+    // Дату фиксируем только когда её передали явно (заход с календаря) и только
+    // первый раз: экран при возврате из редактора/настроек пересоздаётся, а
+    // повторное применение застыло бы на дне запуска приложения.
+    LaunchedEffect(dayArg) { if (dayArg >= 0) viewModel.applyRouteDay(dayArg) }
+
+    // Возврат из фона или по «назад» мог наступить после полуночи — обновляем
+    // «сегодня» при входе в композицию и при резюме владельца экрана (NavBackStackEntry
+    // резюмируется и при возврате из недавних приложений).
+    LaunchedEffect(Unit) { viewModel.refreshToday() }
+    val screenLifecycle = LocalLifecycleOwner.current
+    DisposableEffect(screenLifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshToday()
+        }
+        screenLifecycle.lifecycle.addObserver(observer)
+        onDispose { screenLifecycle.lifecycle.removeObserver(observer) }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
