@@ -4,7 +4,7 @@
 
 An offline food diary for Android. Every meal gets an entry: time, what you ate and how much, photos, hunger-before and satiety-after ratings on a 1–10 scale, emotion tags, and a free-text note. No account, no server, no internet — all data stays on the device.
 
-**Ready-to-install APK (v1.0.1)** — on the [releases page](https://github.com/danognev/food_diary/releases); checksums in `release/SHA256SUMS.txt`, release notes in `release/CHANGELOG.md`.
+**Ready-to-install APK (v1.1.0)** — on the [releases page](https://github.com/danognev/food_diary/releases); checksums in `release/SHA256SUMS.txt`, release notes in `release/CHANGELOG.md`.
 
 ## Screenshots
 
