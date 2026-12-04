@@ -16,29 +16,15 @@ class InMemoryPhotoStore : PhotoStore(File("")) {
 
     private val files = LinkedHashMap<String, ByteArray>()
 
-    /**
-     * Число копий, созданных [copy]: в живом хранилище копия — это ещё один файл,
-     * и после правки от неё тоже надо избавиться. В памяти считаем их отдельно.
-     */
-    private var copiesCreated = 0
-
     /** Снимки, которые сейчас живут; ключ — `<entryId>/<id>.<EXT>`, как в бою. */
     fun snapshot(): Map<String, ByteArray> = LinkedHashMap(files)
 
     /** Число снимков записи — замена подсчёту файлов в папке. */
     fun countOf(entryId: Long): Int = files.keys.count { it.startsWith("$entryId/") }
 
-    override fun persist(entryId: Long, source: ByteArray): String {
-        val id = UUID.randomUUID().toString()
+    override fun persist(entryId: Long, source: ByteArray, photoId: String?): String {
+        val id = photoId ?: UUID.randomUUID().toString()
         files[key(entryId, id)] = source
-        return id
-    }
-
-    override fun copy(entryId: Long, existingId: String): String? {
-        val bytes = files[key(entryId, existingId)] ?: return null
-        val id = UUID.randomUUID().toString()
-        files[key(entryId, id)] = bytes
-        copiesCreated++
         return id
     }
 
@@ -68,9 +54,7 @@ class InMemoryPhotoStore : PhotoStore(File("")) {
         val prefix = "$entryId/"
         val doomed = files.keys.filter { it.startsWith(prefix) && it.idOf() !in keepIds }
         doomed.forEach { files.remove(it) }
-        // Как в бою: копия сохранённого снимка переживает правку, поэтому её
-        // тоже считаем удалённой — иначе тест не увидит лишние файлы.
-        return doomed.size + copiesCreated
+        return doomed.size
     }
 
     override fun deleteAll(entryId: Long) {

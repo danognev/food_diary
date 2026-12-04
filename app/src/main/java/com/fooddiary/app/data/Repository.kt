@@ -18,15 +18,19 @@ data class FoodDraft(
 data class PhotoDraft(
     val existingId: String? = null,
     val bytes: ByteArray? = null,
+    /** id, под которым записать [bytes] (id черновика); null — новый UUID. */
+    val bytesId: String? = null,
 ) {
     val isNew: Boolean get() = existingId == null
 
     // data-класс с ByteArray ломает равенство в тестах и StateFlow — фиксируем вручную.
     override fun equals(other: Any?): Boolean =
-        other is PhotoDraft && other.existingId == existingId && other.bytes.contentEquals(bytes)
+        other is PhotoDraft && other.existingId == existingId &&
+            other.bytesId == bytesId && other.bytes.contentEquals(bytes)
 
     override fun hashCode(): Int =
-        31 * (existingId?.hashCode() ?: 0) + (bytes?.contentHashCode() ?: 0)
+        31 * (31 * (existingId?.hashCode() ?: 0) + (bytesId?.hashCode() ?: 0)) +
+            (bytes?.contentHashCode() ?: 0)
 }
 
 /** Всё, что нужно, чтобы сохранить приём пищи (новый id==0L — создание). */
@@ -135,10 +139,10 @@ class Repository(private val db: AppDb, private val photos: PhotoStore) {
         }.mapIndexed { index, item -> item.copy(sortOrder = index) }
         if (cleaned.isNotEmpty()) foodDao.insertAll(cleaned)
 
-        // Фото: строки пересобираем целиком; новые байты ложатся на диск, старые —
-        // переписываются на новый id (тот же снимок может стоять в нескольких
-        // черновиках, поэтому переиспользовать одно имя нельзя). Лишние файлы
-        // чистим уже после транзакции.
+        // Фото: строки пересобираем целиком. Новый кадр ложится на диск под id
+        // черновика, а сохранённый снимок правки не трогает — он остаётся под
+        // своим id, иначе повторное сохранение той же записи (автосохранение)
+        // сохранилось бы на ссылки в уже удалённые файлы.
         if (stagingEntry != PhotoStore.TEMP_ENTRY) {
             photoDao.deleteByEntry(id)
         } else {
@@ -148,8 +152,8 @@ class Repository(private val db: AppDb, private val photos: PhotoStore) {
         }
         val photoRows = data.photos.mapNotNull { draft ->
             val name = when {
-                draft.bytes != null -> photos.persist(stagingEntry, draft.bytes)
-                draft.existingId != null -> photos.copy(stagingEntry, draft.existingId)
+                draft.bytes != null -> photos.persist(stagingEntry, draft.bytes, draft.bytesId)
+                draft.existingId != null && photos.exists(stagingEntry, draft.existingId) -> draft.existingId
                 else -> null
             }
             name?.let { EntryPhoto(entryId = stagingEntry, sortOrder = 0, fileName = it) }

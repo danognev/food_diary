@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,6 +51,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,9 +62,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavHostController
 import com.fooddiary.app.data.EntryWithFoods
@@ -93,10 +100,17 @@ import com.fooddiary.app.ui.theme.hungerLevelDescription
 import com.fooddiary.app.ui.theme.hungerRampColor
 import com.fooddiary.app.ui.theme.numStyle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Редактор записи: создание нового приёма пищи или правка существующего (pre-fill). */
@@ -110,6 +124,17 @@ class EditorViewModel(
 ) : ViewModel() {
 
     val isNew: Boolean get() = entryId <= 0
+
+    /** id записи в базе: у новой записи появляется при первом автосохранении. */
+    private var savedId = if (isNew) 0L else entryId
+
+    /** Ключ последнего записанного содержимого: по нему видно, что правок нет. */
+    private var lastSavedKey: String? = null
+
+    /** Решение уйти без сохранения принято: автосохранение больше не пишет. */
+    private var leftEditor = false
+
+    private val saveMutex = Mutex()
 
     private val _loading = MutableStateFlow(true)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
@@ -162,12 +187,17 @@ class EditorViewModel(
     /** Черновой порядок карточек внутри режима правки (названия). Применяется галочкой. */
     private val _emotionLayoutDraft = MutableStateFlow<List<String>>(emptyList())
 
-    private val _saving = MutableStateFlow(false)
-    val saving: StateFlow<Boolean> = _saving.asStateFlow()
+    /** Корзина нажата: открыто подтверждение удаления. */
+    private val _pendingDelete = MutableStateFlow(false)
+    val pendingDelete: StateFlow<Boolean> = _pendingDelete.asStateFlow()
+
+    // Пока идёт последний сброс — выход или удаление — повторное нажатие игнорируется.
+    private var leaving = false
 
     init {
         if (isNew) {
             _loading.value = false
+            startAutoSave()
         } else {
             viewModelScope.launch {
                 val loaded = repository.entryWithFoods(entryId)
@@ -177,8 +207,43 @@ class EditorViewModel(
                     prefill(loaded)
                 }
                 _loading.value = false
+                startAutoSave()
             }
         }
+    }
+
+    /**
+     * Черновик пишется в базу сам, по первому содержанию: ждём паузу в вводе,
+     * чтобы не гнать запись на каждый символ. Первый снимок состояний — дефолты
+     * новой записи, на нём сохранять нечего.
+     */
+    @OptIn(FlowPreview::class)
+    private fun startAutoSave() {
+        viewModelScope.launch {
+            merge(
+                _note.map { Unit },
+                _foodRows.map { Unit },
+                _emotions.map { Unit },
+                _photos.map { Unit },
+                _timeSeconds.map { Unit },
+                _hunger.map { Unit },
+                _satiety.map { Unit },
+            )
+                .debounce(AUTO_SAVE_DEBOUNCE_MS)
+                .collect { autosave() }
+        }
+    }
+
+    /** Сброс незаписанного при уходе в фон: процесс могут выгрузить без нас. */
+    fun flush() {
+        viewModelScope.launch { autosave() }
+    }
+
+    private suspend fun autosave() {
+        if (leftEditor) return
+        val state = draftState()
+        if (isBlank(state) || contentKey(state) == lastSavedKey) return
+        saveMutex.withLock { saveDraft(state) }
     }
 
     private fun initialFoodRows(): List<FoodRowUi> = listOf(newRow("", ""))
@@ -204,51 +269,149 @@ class EditorViewModel(
         _photos.value = loaded.photos
             .sortedBy { it.sortOrder }
             .map { PhotoRowUi(uid = nextPhotoUid++, photoId = it.fileName, isNew = false) }
+        // Загруженное уже лежит в базе: без этого ключа первое же автосохранение
+        // открытой без правок записи переписало бы её заново.
+        lastSavedKey = contentKey(draftState())
     }
 
     // ---------- действия ----------
 
     /**
-     * Выход с экрана: правка сохраняется автоматически, отдельной кнопки нет.
-     * Новая пустая запись не создаётся — просто уходим.
+     * Выход с экрана: черновик сохранён автосохранением, отдельной кнопки нет.
+     * Здесь только то, что автосохранение пропустить не могло: удалить пустую
+     * новую запись и дописать последний кадр, если пауза в вводе не успела пройти.
      */
     fun leave() {
         if (_loading.value) { nav.popBackStack(); return }
-        if (_saving.value) return
-        if (isNew && isBlank()) { nav.popBackStack(); return }
-        _saving.value = true
+        if (leaving) return
+        leaving = true
         viewModelScope.launch {
-            val ordered = emotionCardLabels().filter { it in _emotions.value }
-            repository.saveEntry(
-                SavedEntry(
-                    id = if (isNew) 0L else entryId,
-                    dateEpochDay = dayEpochDay,
-                    timeSeconds = _timeSeconds.value,
-                    hungerBefore = _hunger.value,
-                    satietyAfter = _satiety.value,
-                    emotions = ordered,
-                    note = _note.value,
-                    foods = _foodRows.value.map { FoodDraft(it.name, it.quantity) },
-                    photos = _photos.value.map { draft ->
-                        if (draft.isNew) {
-                            PhotoDraft(bytes = readStashed(draft.photoId))
-                        } else {
-                            PhotoDraft(existingId = draft.photoId)
-                        }
-                    },
-                ),
-            )
-            _saving.value = false
+            val state = draftState()
+            saveMutex.withLock {
+                when {
+                    isNew && isBlank(state) -> discardEntryLocked()
+                    contentKey(state) != lastSavedKey -> saveDraft(state)
+                }
+            }
+            leaving = false
             nav.popBackStack()
         }
     }
 
-    /** В новой записи нет никакого содержания — сохранять нечего. */
-    private fun isBlank(): Boolean =
-        _note.value.isBlank() &&
-            _photos.value.isEmpty() &&
-            _emotions.value.isEmpty() &&
-            _foodRows.value.all { it.name.isBlank() && it.quantity.isBlank() }
+    /** Корзина: спросить подтверждение. */
+    fun requestDelete() {
+        _pendingDelete.value = true
+    }
+
+    /** «Отмена» в подтверждении: запись остаётся. */
+    fun cancelDelete() {
+        _pendingDelete.value = false
+    }
+
+    /**
+     * Подтвердили корзину: запись уходит из базы вместе со снимками, редактор
+     * закрывается. У новой записи, которую автосохранение ещё не успело создать,
+     * в базе ничего нет — тогда остаётся только выйти.
+     */
+    fun confirmDelete() {
+        _pendingDelete.value = false
+        if (leaving) return
+        leaving = true
+        viewModelScope.launch {
+            saveMutex.withLock { discardEntryLocked() }
+            nav.popBackStack()
+        }
+    }
+
+    /**
+     * Записи больше нет: автосохранение остановлено, строка удалена вместе со
+     * снимками. Вызывается из-под [saveMutex], чтобы не разминуться с автосбором.
+     */
+    private suspend fun discardEntryLocked() {
+        leftEditor = true
+        if (savedId <= 0L) return
+        repository.deleteEntry(savedId)
+        savedId = 0L
+    }
+
+    /**
+     * Один снимок черновика в базу. Новая запись вставляется, и её id остаётся у
+     * ViewModel — следующие правки идут в ту же строку.
+     */
+    private suspend fun saveDraft(state: DraftState) {
+        if (leftEditor) return
+        val ordered = emotionCardLabels().filter { it in state.emotions }
+        val drafts = state.photos.map { row ->
+            if (row.isNew) {
+                PhotoDraft(bytes = readStashed(row.photoId), bytesId = row.photoId)
+            } else {
+                PhotoDraft(existingId = row.photoId)
+            }
+        }
+        val id = repository.saveEntry(
+            SavedEntry(
+                id = savedId,
+                dateEpochDay = dayEpochDay,
+                timeSeconds = state.timeSeconds,
+                hungerBefore = state.hunger,
+                satietyAfter = state.satiety,
+                emotions = ordered,
+                note = state.note,
+                foods = state.foods.map { FoodDraft(it.name, it.quantity) },
+                photos = drafts,
+            ),
+        )
+        if (id <= 0L) return
+        savedId = id
+        lastSavedKey = contentKey(state)
+        // Дошедшие до диска снимки лежат под id черновика: строка больше не черновик.
+        val landed = state.photos.filterIndexed { i, _ -> drafts[i].bytes != null }.map { it.uid }.toSet()
+        if (landed.isNotEmpty()) {
+            _photos.update { rows -> rows.map { if (it.uid in landed) it.copy(isNew = false) else it } }
+            touchPhotos()
+        }
+    }
+
+    /**
+     * Ключ содержимого: по нему узнаём, что дописывать нечего. В него не входят
+     * uid строк и признак черновика — это служебное, а не пользовательское.
+     */
+    private fun contentKey(state: DraftState): String = buildString {
+        append(state.timeSeconds).append('\n')
+        append(state.hunger).append('\n').append(state.satiety).append('\n')
+        append(emotionCardLabels().filter { it in state.emotions }.joinToString(", ")).append('\n')
+        append(state.note).append('\n')
+        append(state.foods.joinToString("\n") { "${it.name}\t${it.quantity}" }).append('\n')
+        append(state.photos.joinToString(",") { it.photoId })
+    }
+
+    private fun draftState() = DraftState(
+        timeSeconds = _timeSeconds.value,
+        hunger = _hunger.value,
+        satiety = _satiety.value,
+        emotions = _emotions.value,
+        note = _note.value,
+        foods = _foodRows.value,
+        photos = _photos.value,
+    )
+
+    /** В записи нет никакого содержания — сохранять нечего. */
+    private fun isBlank(state: DraftState): Boolean =
+        state.note.isBlank() &&
+            state.photos.isEmpty() &&
+            state.emotions.isEmpty() &&
+            state.foods.all { it.name.isBlank() && it.quantity.isBlank() }
+
+    /** Снимок черновика на момент записи в базу. */
+    private data class DraftState(
+        val timeSeconds: Int,
+        val hunger: Int,
+        val satiety: Int,
+        val emotions: Set<String>,
+        val note: String,
+        val foods: List<FoodRowUi>,
+        val photos: List<PhotoRowUi>,
+    )
 
     /**
      * Сохраняет фото во временный кэш и возвращает id для черновика.
@@ -260,39 +423,28 @@ class EditorViewModel(
     fun readStashed(id: String): ByteArray? = cache.read(id)
 
     /**
-     * Плитки фото для редактора: черновики и сохранённые снимки раздельно,
-     * плюс число сохранённых, чей файл пропал (плитку всё равно надо убрать).
+     * Плитки фото для редактора — в порядке строк черновика: черновой кадр и кадр
+     * сохранённой записи выглядят одинаково, и место в ряду у них общее. Раздельно
+     * их держать нельзя: после автосохранения новый снимок перепрыгнул бы из
+     * начала ряда в конец.
      */
-    fun photoTiles(): PhotoTiles {
-        val drafts = _photos.value.filter { it.isNew }.mapNotNull { cache.fileOf(it.photoId) }
-        val savedFiles = mutableListOf<java.io.File>()
-        var missing = 0
-        _photos.value.filterNot { it.isNew }.forEach { row ->
-            val file = repository.photoFile(entryId, row.photoId)
-            if (file == null) missing++ else savedFiles += file
-        }
-        return PhotoTiles(drafts = drafts, saved = savedFiles, missingCount = missing)
-    }
+    fun photoTiles(): PhotoTiles = PhotoTiles(_photos.value.map { photoFileOf(it) ?: LOST_FILE })
 
-    fun removePhotoDraft(file: java.io.File) {
-        if (file === LOST_FILE) return
-        val id = file.nameWithoutExtension
-        _photos.value = _photos.value.filterNot { it.isNew && it.photoId == id }
-        cache.discard(id)
-        touchPhotos()
-    }
+    /** Файл строки: черновик — во временном кэше, сохранённый снимок — в хранилище. */
+    private fun photoFileOf(row: PhotoRowUi): java.io.File? =
+        if (row.isNew) cache.fileOf(row.photoId) else repository.photoFile(savedId, row.photoId)
 
-    fun removeSavedPhoto(file: java.io.File) {
-        // Потерянный файл: показывать нечего, убираем строку без сравнения id.
+    /** Крестик на плитке: убирает строку черновика и её временный файл. */
+    fun removePhoto(file: java.io.File) {
         if (file === LOST_FILE) {
-            _photos.value = _photos.value.filterNot {
-                !it.isNew && repository.photoFile(entryId, it.photoId) == null
-            }
-            touchPhotos()
-            return
+            // Потерянный файл показать нечем, поэтому строку убираем без сравнения id.
+            _photos.value = _photos.value.filterNot { photoFileOf(it) == null }
+        } else {
+            val id = file.nameWithoutExtension
+            _photos.value = _photos.value.filterNot { it.photoId == id }
+            // У сохранённого снимка временного файла нет — discard тогда пустой ход.
+            cache.discard(id)
         }
-        val id = file.nameWithoutExtension
-        _photos.value = _photos.value.filterNot { !it.isNew && it.photoId == id }
         touchPhotos()
     }
 
@@ -367,10 +519,6 @@ class EditorViewModel(
         }
     }
 
-    fun removePhoto(uid: Int) {
-        _photos.value = _photos.value.filterNot { it.uid == uid }
-    }
-
     override fun onCleared() {
         // Черновик закрыт: временные файлы, которые не дожили до сохранения, не нужны.
         cache.clear()
@@ -410,6 +558,10 @@ class EditorViewModel(
         }
     }
 
+    private companion object {
+        // Пауза в вводе, после которой черновик уходит в базу.
+        const val AUTO_SAVE_DEBOUNCE_MS = 500L
+    }
 }
 
 /**
@@ -439,12 +591,12 @@ fun EditorScreen(entryId: Long, dayArg: Int, nav: NavHostController) {
     val emotions by vm.emotions.collectAsState()
     val note by vm.note.collectAsState()
     val foodRows by vm.foodRows.collectAsState()
-    val photos by vm.photos.collectAsState()
     // Плитки фото: версии списка хватает, чтобы перерезать резолв файлов после
     // добавления/удаления; на обычном recompose текста这条路 не ходит.
     val photoVersion by vm.photoVersion.collectAsState()
     val photoTiles = remember(photoVersion, loading) { vm.photoTiles() }
     val editingCardLayout by vm.editingCardLayout.collectAsState()
+    val pendingDelete by vm.pendingDelete.collectAsState()
     // Порядок карточек: сохранённый пользователем поверх порядка по умолчанию.
     val emotionLayout by vm.emotionLayout.collectAsState()
     val cardLabels = remember(emotionLayout) {
@@ -469,8 +621,20 @@ fun EditorScreen(entryId: Long, dayArg: Int, nav: NavHostController) {
         }
     }
 
-    // Системный «назад» тоже сохраняет: выход из редактора — всегда через leave().
+    // Системный «назад» тоже идёт через leave(): черновик уже в базе, остаётся
+    // только дописать последний кадр или убрать пустую новую запись.
     BackHandler { vm.leave() }
+
+    // Уход в фон: процесс могут выгрузить, поэтому ненаписанное сбрасываем в базу
+    // сразу, не полагаясь на остаток debounce-а.
+    val editorLifecycle = LocalLifecycleOwner.current
+    DisposableEffect(editorLifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) vm.flush()
+        }
+        editorLifecycle.lifecycle.addObserver(observer)
+        onDispose { editorLifecycle.lifecycle.removeObserver(observer) }
+    }
 
     // Порядок карточек один на всё дерево редактора — карта своих эмоций больше
     // не нужна: набор закрытый.
@@ -486,7 +650,7 @@ fun EditorScreen(entryId: Long, dayArg: Int, nav: NavHostController) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = { vm.leave() }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад и сохранить")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -494,13 +658,26 @@ fun EditorScreen(entryId: Long, dayArg: Int, nav: NavHostController) {
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Spacer(Modifier.weight(1f))
+                // Дата прижата к корзине и тянется на всё, что осталось после
+                // заголовка: на узком экране укорачивается она, а не кнопка.
                 Text(
                     capitalizeRu(formatDayNoYear(dayArg)),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(end = 12.dp),
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 4.dp),
                 )
+                // Корзина напротив «назад»: тот же ряд, тот же размер кнопки.
+                // Тихим тоном — удаление не должно перетягивать на себя шапку.
+                IconButton(onClick = { vm.requestDelete() }) {
+                    Icon(
+                        Icons.Outlined.Delete,
+                        contentDescription = "Удалить запись",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
     ) { padding ->
@@ -591,9 +768,7 @@ fun EditorScreen(entryId: Long, dayArg: Int, nav: NavHostController) {
                         FieldLabel("Фотографии")
                         Spacer(Modifier.height(10.dp))
                         PhotoAttachmentsField(
-                            drafts = photoTiles.drafts,
-                            saved = photoTiles.saved,
-                            missingCount = photoTiles.missingCount,
+                            photos = photoTiles.tiles,
                             maxPhotos = MAX_PHOTOS,
                             onAddClick = {
                                 photoPicker.launch(
@@ -601,8 +776,7 @@ fun EditorScreen(entryId: Long, dayArg: Int, nav: NavHostController) {
                                 )
                             },
                             onPhotoClick = { viewedPhoto = it },
-                            onRemoveDraft = { vm.removePhotoDraft(it) },
-                            onRemoveSaved = { vm.removeSavedPhoto(it) },
+                            onRemove = { vm.removePhoto(it) },
                         )
                     }
                     EditorCard {
@@ -641,7 +815,7 @@ fun EditorScreen(entryId: Long, dayArg: Int, nav: NavHostController) {
 
     viewedPhoto?.let { index ->
         PhotoViewer(
-            photos = photoTiles.all,
+            photos = photoTiles.tiles,
             startIndex = index,
             onDismiss = { viewedPhoto = null },
         )
@@ -678,6 +852,23 @@ fun EditorScreen(entryId: Long, dayArg: Int, nav: NavHostController) {
                 }) { Text("Ок") }
             },
             dismissButton = { TextButton(onClick = { showTimePicker = false }) { Text("Отмена") } },
+        )
+    }
+
+    if (pendingDelete) {
+        AlertDialog(
+            onDismissRequest = { vm.cancelDelete() },
+            title = { Text("Удалить запись?") },
+            text = { Text("Запись будет удалена безвозвратно.") },
+            confirmButton = {
+                TextButton(
+                    onClick = { vm.confirmDelete() },
+                    colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error,
+                    ),
+                ) { Text("Удалить") }
+            },
+            dismissButton = { TextButton(onClick = { vm.cancelDelete() }) { Text("Отмена") } },
         )
     }
 }

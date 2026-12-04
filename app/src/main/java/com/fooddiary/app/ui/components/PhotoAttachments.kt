@@ -42,26 +42,19 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Плитки редактора: [drafts] — временные файлы черновика, [saved] — снимки сохранённой записи. */
-data class PhotoTiles(
-    val drafts: List<File>,
-    val saved: List<File>,
-    /** Сохранённые фото, чей файл пропал: показываем заглушку, крестик всё равно работает. */
-    val missingCount: Int = 0,
-) {
-    /**
-     * Плитки в том порядке, в каком они лежат в сетке, — по этому же списку
-     * листается полноэкранный просмотр (null — файл потерян).
-     */
-    val all: List<File?> get() = drafts + saved + List<File?>(missingCount) { null }
-}
+/**
+ * Плитки редактора: файлы снимков в порядке строк черновика. [LOST_FILE] на месте
+ * плитки значит «файл потерян» — показывать нечего, но крестик обязан остаться.
+ */
+data class PhotoTiles(val tiles: List<File>)
 
 /**
  * Строка фото в черновике редактора.
  *
  * [photoId] — имя файла: у черновика это id временного кэша, у сохранённой
- * записи — id постоянного файла. Разные хранилища, поэтому и плитки читаются
- * по-разному ([isNew] говорит, где искать).
+ * записи — id постоянного файла. Имя при переезде не меняется, поэтому
+ * повторные сохранения (автосохранение) пишут в тот же файл. Разные хранилища,
+ * поэтому и плитки читаются по-разному ([isNew] говорит, где искать).
  */
 data class PhotoRowUi(
     val uid: Int,
@@ -75,57 +68,34 @@ const val MAX_PHOTOS = 10
 /**
  * Приложения к заметке: ряд квадратных превью и плитка «приложить ещё».
  *
- * Плитки идут потоком и переносятся, когда не влезают в ширину. Черновые и
- * уже сохранённые снимки выглядят одинаково — различать их пользователю незачем.
+ * Плитки идут потоком и переносятся, когда не влезают в ширину. [photos] —
+ * снимки в порядке строк черновика: черновой кадр и кадр сохранённой записи
+ * выглядят одинаково, и место в ряду у них общее.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PhotoAttachmentsField(
-    /** Черновые снимки: файлы временного кэша редактора. */
-    drafts: List<File>,
-    /** Снимки сохранённой записи: файлы внутреннего хранилища. */
-    saved: List<File>,
-    /** У сохранённых плиток файл мог потеряться — их всё равно показываем и умеем убирать. */
-    missingCount: Int = 0,
+    /** Файлы снимков; [LOST_FILE] — файл потерян, такую плитку всё равно показываем. */
+    photos: List<File>,
     onAddClick: () -> Unit,
     /** Тап по плитке: открыть снимок во весь экран (номер плитки). */
     onPhotoClick: (Int) -> Unit,
-    onRemoveDraft: (File) -> Unit,
-    onRemoveSaved: (File) -> Unit,
+    onRemove: (File) -> Unit,
     modifier: Modifier = Modifier,
     maxPhotos: Int = MAX_PHOTOS,
 ) {
-    val total = drafts.size + saved.size + missingCount
+    val total = photos.size
     Column(modifier.fillMaxWidth()) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            drafts.forEachIndexed { index, file ->
+            photos.forEachIndexed { index, file ->
                 PhotoTile(
                     number = index + 1,
                     file = file,
                     onClick = { onPhotoClick(index) },
-                    onRemove = { onRemoveDraft(file) },
-                )
-            }
-            saved.forEachIndexed { index, file ->
-                val tile = drafts.size + index
-                PhotoTile(
-                    number = tile + 1,
-                    file = file,
-                    onClick = { onPhotoClick(tile) },
-                    onRemove = { onRemoveSaved(file) },
-                )
-            }
-            // Потерянный файл показать нечем, но крестик обязан остаться.
-            repeat(missingCount) { i ->
-                val tile = drafts.size + saved.size + i
-                PhotoTile(
-                    number = tile + 1,
-                    file = LOST_FILE,
-                    onClick = { onPhotoClick(tile) },
-                    onRemove = { onRemoveSaved(LOST_FILE) },
+                    onRemove = { onRemove(file) },
                 )
             }
             if (total < maxPhotos) AddPhotoTile(onAddClick = onAddClick)
@@ -303,7 +273,7 @@ internal fun placeholderBitmap(size: Int, argb: Int): ImageBitmap {
 }
 
 /**
- * Маркер потерянного файла: сохранённое фото, которого на диске уже нет.
+ * Маркер потерянного файла: снимка, которого на диске уже нет.
  * Отдельный экземпляр с заведомо не существующим путём — по нему и удаляют плитку.
  */
 internal val LOST_FILE = File("lost-photo")

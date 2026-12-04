@@ -182,8 +182,28 @@ class DaoRepositoryTest {
         val e = repo.entryWithFoods(id)!!
         assertEquals(1, e.photos.size)
         assertTrue(repo.photoFile(id, e.photos[0].fileName) != null)
-        // Копия сохранённого фото и удалённый снимок не должны остаться сиротами.
+        // Убранный снимок не должен остаться сиротой в хранилище.
         assertEquals(1, photoFilesOf(id))
+    }
+
+    /**
+     * Автосохранение пишет одну запись много раз: снимок обязан лежать в одном
+     * файле, а не плодить копии с каждой правкой.
+     */
+    @Test
+    fun `repeated save keeps one file per photo`() = runBlocking {
+        val id = repo.saveEntry(
+            baseEntry().copy(photos = listOf(PhotoDraft(bytes = byte1, bytesId = "stashed"))),
+        )
+        // Тот же снимок уходит в базу повторно: те же байты под тем же id.
+        repo.saveEntry(
+            baseEntry().copy(id = id, photos = listOf(PhotoDraft(bytes = byte1, bytesId = "stashed"))),
+        )
+
+        val e = repo.entryWithFoods(id)!!
+        assertEquals(listOf("stashed"), e.photos.map { it.fileName })
+        assertEquals(1, photoFilesOf(id))
+        assertEquals(byte1.toList(), repo.photoFile(id, "stashed")?.readBytes()?.toList())
     }
 
     @Test

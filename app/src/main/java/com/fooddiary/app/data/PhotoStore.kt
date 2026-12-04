@@ -57,20 +57,22 @@ open class PhotoStore(private val root: File) {
         return dir
     }
 
-    /** Убирает каталог записи, если в нём ничего не осталось. */
-    private fun dirWhenEmpty(entryId: Long) = entryDir(entryId).deleteWhenEmpty()
-
     /**
-     * Сохраняет содержимое [source] под новым id и возвращает id фото.
+     * Сохраняет содержимое [source] и возвращает id фото.
+     *
+     * [photoId] — id, который нужен вызывающему: черновик держит его с момента
+     * пикера, и повторные сохранения той же записи (автосохранение) пишут в
+     * тот же файл, вместо того чтобы множить копии. Без него — новый UUID.
      *
      * Запись идёт через `java.nio.file`, а не `File.writeBytes()`: в Robolectric
      * эти два пути расходятся (запись уходит в песочный FS, `listFiles()`/`isFile`
      * смотрят на настоящий диск), и интеграционный тест не увидел бы сохранённый
      * снимок. На телефоне разницы нет — см. [PhotoStoreTest].
      */
-    open fun persist(entryId: Long, source: ByteArray): String {
+    open fun persist(entryId: Long, source: ByteArray, photoId: String? = null): String {
+        val id = photoId ?: UUID.randomUUID().toString()
+        require(valid(id)) { "Некорректный id фото: $id" }
         val dir = entryDirOrCreate(entryId)
-        val id = UUID.randomUUID().toString()
         val dest = photoPath(entryId, id)
         try {
             java.nio.file.Files.write(dest.toPath(), source)
@@ -82,23 +84,9 @@ open class PhotoStore(private val root: File) {
         return id
     }
 
-    /** Копирует уже сохранённое фото под новый id (дубликаты в черновике не пережимаем). */
-    open fun copy(entryId: Long, existingId: String): String? {
-        val src = fileOf(entryId, existingId) ?: return null
-        val id = UUID.randomUUID().toString()
-        val dest = photoPath(entryId, id)
-        return try {
-            java.nio.file.Files.copy(src.toPath(), dest.toPath())
-            id
-        } catch (t: IOException) {
-            dest.delete()
-            dirWhenEmpty(entryId)
-            null
-        }
-    }
-
     /** Файл фото по id, если он ещё жив. */
-    open fun fileOf(entryId: Long, photoId: String): File? {        // id приходит из БД, но всё равно не позволяем ему гулять по дереву.
+    open fun fileOf(entryId: Long, photoId: String): File? {
+        // id приходит из БД или из черновика, но всё равно не позволяем ему гулять по дереву.
         if (photoId.isEmpty() || photoId.any { it == '/' || it == '\\' || it == '.' }) return null
         val f = photoPath(entryId, photoId)
         return if (existsAt(f)) f else null
@@ -171,7 +159,7 @@ open class PhotoStore(private val root: File) {
         entryDir(entryId).deleteRecursively()
     }
 
-    /** Есть ли хоть одно существующее фото записи. */
+    /** Есть ли у записи снимок с таким id — то есть можно ли его переиспользовать. */
     fun exists(entryId: Long, photoId: String): Boolean = fileOf(entryId, photoId) != null
 
     private fun valid(id: String): Boolean =

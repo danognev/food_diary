@@ -5,7 +5,6 @@ import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,26 +42,6 @@ class PhotoStoreTest {
         val file = store.fileOf(11, id)
         assertTrue("файл снимка должен существовать", file != null && file.isFile)
         assertEquals(listOf(1, 2, 3, 4), bytesOf(file))
-    }
-
-    @Test
-    fun `copy duplicates a saved photo under a new id`() {
-        root.deleteRecursively()
-        val store = PhotoStore(root)
-        val id = store.persist(12, byteArrayOf(7, 7, 7))
-
-        val copyId = store.copy(12, id)
-
-        assertTrue("копия обязана появиться", copyId != null)
-        assertNotEquals(id, copyId)
-        assertEquals(listOf(7, 7, 7), bytesOf(store.fileOf(12, copyId!!)))
-    }
-
-    @Test
-    fun `copy of a missing photo returns nothing`() {
-        root.deleteRecursively()
-
-        assertTrue(PhotoStore(root).copy(12, "net-takogo-fayla") == null)
     }
 
     @Test
